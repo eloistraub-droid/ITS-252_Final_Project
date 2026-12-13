@@ -24,6 +24,7 @@ export const command = z.discriminatedUnion('action', [
   z.object({ action: z.literal('deleteBoard'), revision }),
   z.object({ action: z.literal('addColumn'), name, revision }),
   z.object({ action: z.literal('renameColumn'), columnId: id, name, revision }),
+  z.object({ action: z.literal('deleteColumn'), columnId: id, revision }),
   taskFields.extend({ action: z.literal('addTask'), columnId: id, revision }),
   taskFields.extend({ action: z.literal('editTask'), taskId: id, revision }),
   z.object({ action: z.literal('deleteTask'), taskId: id, revision }),
@@ -70,8 +71,10 @@ export function readBoard(boardId: string, userId: string): Promise<Board> {
       `SELECT ${summaryColumns}, b.revision FROM boards b JOIN board_members m ON m.board_id=b.id
         WHERE b.id=$1 AND m.user_id=$2`, [boardId, userId]);
     if (!board) throw new RequestError(404, 'Board not found.');
+    // The default columns keep their original positions even when renamed.
     const columns = await client.query<Omit<Column, 'tasks'>>(
-      'SELECT id,name,color FROM board_columns WHERE board_id=$1 ORDER BY position', [boardId]);
+      'SELECT id,name,color,position >= $2 AS "isCustom" FROM board_columns WHERE board_id=$1 ORDER BY position',
+      [boardId, defaultColumns.length]);
     const tasks = await client.query<Task>(`SELECT id,column_id AS "columnId",title,description,category,
       assignee_id AS "assigneeId",due_date::text AS "dueDate" FROM tasks WHERE board_id=$1 ORDER BY position`, [boardId]);
     const members = await client.query<Member>(`SELECT u.id,u.name FROM "user" u
@@ -93,8 +96,10 @@ async function bump(client: PoolClient, boardId: string) {
 }
 
 async function requireColumn(client: PoolClient, boardId: string, columnId: string) {
-  const result = await client.query('SELECT 1 FROM board_columns WHERE board_id=$1 AND id=$2', [boardId, columnId]);
-  if (!result.rowCount) throw new RequestError(404, 'Column not found.');
+  const { rows: [column] } = await client.query<{ position: number }>(
+    'SELECT position FROM board_columns WHERE board_id=$1 AND id=$2', [boardId, columnId]);
+  if (!column) throw new RequestError(404, 'Column not found.');
+  return column;
 }
 
 async function requireTask(client: PoolClient, boardId: string, taskId: string) {
@@ -143,6 +148,22 @@ export function changeBoard(boardId: string, userId: string, input: z.infer<type
         await requireColumn(client, boardId, input.columnId);
         await client.query('UPDATE board_columns SET name=$2 WHERE id=$1', [input.columnId, input.name]);
         break;
+      case 'deleteColumn': {
+        const column = await requireColumn(client, boardId, input.columnId);
+        if (column.position < defaultColumns.length) {
+          throw new RequestError(400, 'Only custom columns can be deleted.');
+        }
+        const movedTasks = await taskIds(client, input.columnId);
+        if (movedTasks.length) {
+          const { rows: [destination] } = await client.query<{ id: string }>(
+            'SELECT id FROM board_columns WHERE board_id=$1 AND position=0', [boardId]);
+          if (!destination) throw new RequestError(409, 'The board needs its first column to move these tasks.');
+          const existingTasks = await taskIds(client, destination.id);
+          await writePositions(client, destination.id, [...existingTasks, ...movedTasks]);
+        }
+        await client.query('DELETE FROM board_columns WHERE board_id=$1 AND id=$2', [boardId, input.columnId]);
+        break;
+      }
       case 'addTask':
       case 'editTask': {
         if (input.assigneeId) {
