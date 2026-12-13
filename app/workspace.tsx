@@ -23,7 +23,7 @@ async function api<T>(path: string, payload?: Record<string, unknown>): Promise<
 
 type Viewer = { id: string; name: string };
 type Dashboard = { boards: BoardSummary[]; invitations: Invitation[] };
-type Panel = { type: 'board' | 'column' | 'task' | 'join' | 'share' | 'deleteBoard' | 'deleteTask' | 'move' | 'actions' | 'columnActions';
+type Panel = { type: 'board' | 'column' | 'task' | 'join' | 'share' | 'deleteBoard' | 'deleteTask' | 'deleteColumn' | 'move' | 'actions' | 'columnActions';
   column?: Column; task?: Task; anchor?: { x: number; y: number } };
 
 const cardFirst: CollisionDetection = (args) => {
@@ -127,7 +127,11 @@ function Lane({ column, board, open }: { column: Column; board: Board; open: (pa
     <div className="lane-heading">
       <h3 id={`lane-${column.id}`}><i />{column.name}<span>{column.tasks.length}</span></h3>
       <button className="icon-button" aria-label={`Add task to ${column.name}`} onClick={() => open({ type: 'task', column })}>+</button>
-      {board.role === 'owner' && <button className="icon-button" aria-label={`Rename ${column.name}`} onClick={() => open({ type: 'column', column })}>⋯</button>}
+      {board.role === 'owner' && <button className="icon-button" aria-haspopup="dialog" aria-label={`Column actions for ${column.name}`}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          open({ type: 'columnActions', column, anchor: { x: rect.left, y: rect.bottom + 4 } });
+        }}>⋯</button>}
     </div>
     <SortableContext items={column.tasks.map(({ id }) => id)} strategy={verticalListSortingStrategy}>
       <ul>{column.tasks.map((task) => <Card key={task.id} {...{ task, column, members: board.members, open }} />)}</ul>
@@ -312,7 +316,8 @@ export function Workspace() {
 
   const titles = { board: board ? 'Rename board' : 'Create board', column: panel?.column ? 'Rename column' : 'Add column',
     task: panel?.task ? 'Edit task' : 'Add task', join: 'Join a board', share: 'Share board', move: 'Move task',
-    deleteBoard: 'Delete board', deleteTask: 'Delete task', actions: 'Task actions', columnActions: 'Column actions' };
+    deleteBoard: 'Delete board', deleteTask: 'Delete task', deleteColumn: 'Delete column',
+    actions: 'Task actions', columnActions: 'Column actions' };
   const destinationCount = board?.columns.find(({ id }) => id === moveColumn)?.tasks.filter(({ id }) => id !== panel?.task?.id).length ?? 0;
 
   return <>
@@ -424,9 +429,17 @@ export function Workspace() {
           <button onClick={() => open({ ...panel, type: 'deleteTask', anchor: undefined })}>Delete task</button>
         </> : <>
           <button onClick={() => open({ ...panel, type: 'task', anchor: undefined })}>Add task</button>
-          {board?.role === 'owner' && <button onClick={() => open({ ...panel, type: 'column', anchor: undefined })}>Rename column</button>}
+          {board?.role === 'owner' && <>
+            <button onClick={() => open({ ...panel, type: 'column', anchor: undefined })}>Rename column</button>
+            {panel.column?.isCustom && <button onClick={() => open({ ...panel, type: 'deleteColumn', anchor: undefined })}>Delete column</button>}
+          </>}
         </>}
       </div>}
+      {panel.type === 'deleteColumn' && <>
+        <p>Delete “{panel.column?.name}”? Any tasks in this column will move to “{board?.columns[0]?.name}”.</p>
+        <button className="button danger" disabled={busy} onClick={() => void run(() =>
+          change({ action: 'deleteColumn', columnId: panel.column?.id }))}>Delete column</button>
+      </>}
       {(panel.type === 'deleteBoard' || panel.type === 'deleteTask') && <>
         <p>{panel.type === 'deleteBoard' ? `Delete “${board?.name}” and all its tasks?` : `Delete “${panel.task?.title}”?`}</p>
         <button className="button danger" disabled={busy} onClick={() => void run(() => change({ action: panel.type, taskId: panel.task?.id }))}>Delete</button>

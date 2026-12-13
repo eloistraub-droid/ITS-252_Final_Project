@@ -8,7 +8,7 @@ export type Task = {
   id: string; columnId: string; title: string; description: string;
   category: typeof categories[number]; assigneeId: string | null; dueDate: string | null;
 };
-export type Column = { id: string; name: string; color: 'gray' | 'orange' | 'green' | 'blue'; tasks: Task[] };
+export type Column = { id: string; name: string; color: 'gray' | 'orange' | 'green' | 'blue'; isCustom: boolean; tasks: Task[] };
 export type BoardSummary = { id: string; name: string; role: 'owner' | 'member'; shared: boolean };
 export type Board = BoardSummary & { revision: number; members: Member[]; columns: Column[] };
 export type Invitation = { id: string; name: string };

@@ -146,3 +146,63 @@ test('task movement, saved status, accessibility, and responsive layout', async 
   await expect(page.getByRole('button', { name: 'Design project Private' })).toBeVisible();
   await context.close();
 });
+
+test('the owner can delete a custom column and its tasks move to the first column in order', async ({ browser }) => {
+  const owner = await account(browser, 'Column owner');
+  const teammate = await account(browser, 'Teammate');
+  const ownerApi = owner.context.request;
+  const created = await ownerApi.post('/api/boards', { data: { name: 'Column test board' } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  const { code } = await change(ownerApi, id, { action: 'createCode' });
+  expect((await teammate.context.request.post('/api/join', { data: { code } })).ok()).toBe(true);
+  let board = await snapshot(ownerApi, id);
+  const [first] = board.columns;
+  await change(ownerApi, id, { action: 'renameColumn', columnId: first.id, name: 'Next up', revision: board.revision });
+  board = await snapshot(ownerApi, id);
+  await change(ownerApi, id, { action: 'addColumn', name: 'Waiting', revision: board.revision });
+  board = await snapshot(ownerApi, id);
+  await change(ownerApi, id, { action: 'addColumn', name: 'Empty custom column', revision: board.revision });
+  board = await snapshot(ownerApi, id);
+
+  const waiting = board.columns.find(({ name }) => name === 'Waiting')!;
+  const empty = board.columns.find(({ name }) => name === 'Empty custom column')!;
+  for (const [title, columnId] of [['Already there', first.id], ['First task', waiting.id], ['Second task', waiting.id]]) {
+    await change(ownerApi, id, {
+      action: 'addTask', columnId, title, category: 'Project', description: 'Keep these details',
+      dueDate: '2027-02-15', assigneeId: teammate.user.id, revision: board.revision,
+    });
+    board = await snapshot(ownerApi, id);
+  }
+
+  const rejectDeletion = (request: APIRequestContext, columnId: string, revision = board.revision) =>
+    request.post('/api/boards/' + id, { data: { action: 'deleteColumn', columnId, revision } });
+  expect((await rejectDeletion(teammate.context.request, waiting.id)).status()).toBe(403);
+  expect((await rejectDeletion(ownerApi, first.id)).status()).toBe(400);
+  expect((await rejectDeletion(ownerApi, waiting.id, board.revision - 1)).status()).toBe(409);
+
+  const page = await owner.context.newPage();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Column test board Shared' }).click();
+  await page.getByRole('button', { name: 'Column actions for Next up' }).press('Enter');
+  await expect(page.getByRole('button', { name: 'Delete column', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Column actions for Waiting' }).press('Enter');
+  await page.getByRole('button', { name: 'Delete column', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Delete column' });
+  await expect(confirmation).toContainText('Any tasks in this column will move to “Next up”.');
+  await confirmation.getByRole('button', { name: 'Delete column', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Waiting' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Next up' }).getByRole('listitem')).toHaveCount(3);
+
+  board = await snapshot(teammate.context.request, id);
+  expect(board.columns[0].tasks.map(({ title }) => title)).toEqual(['Already there', 'First task', 'Second task']);
+  expect(board.columns[0].tasks[2]).toMatchObject({
+    description: 'Keep these details', dueDate: '2027-02-15', assigneeId: teammate.user.id, columnId: first.id,
+  });
+  await change(ownerApi, id, { action: 'deleteColumn', columnId: empty.id, revision: board.revision });
+  expect((await snapshot(ownerApi, id)).columns.map(({ name }) => name)).toEqual(['Next up', 'In Progress', 'Complete']);
+
+  await owner.context.close();
+  await teammate.context.close();
+});
