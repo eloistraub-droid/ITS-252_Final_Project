@@ -2,7 +2,7 @@
 
 ITS 252 final project for organizing homework, projects, exam preparation, and other schoolwork. Students can keep private boards or share a board with teammates. The app saves task positions and progress in PostgreSQL.
 
-**Public website:** pending Vercel provisioning.
+**Public website:** [Student Kanban](https://its-252-final-project.vercel.app).
 
 ## Features
 

@@ -9,8 +9,9 @@ Student Kanban gives students a place to organize academic tasks and coordinate 
 - [x] Add task editing, drag-and-drop, contextual actions, and accessible movement controls.
 - [x] Add teammate invitations, join codes, board permissions, and revision checks.
 - [x] Add unit, API, browser, and accessibility tests and the GitHub Actions workflow.
-- [ ] Connect the GitHub repository, Vercel project, and dedicated Neon database.
-- [ ] Verify production over HTTPS with two accounts and publish the URL in the README.
+- [x] Publish the source to GitHub and deploy the verified main branch to Vercel with a dedicated Neon database.
+- [x] Verify production over HTTPS with two accounts and publish the URL in the README.
+- [ ] Link the Vercel account to GitHub and enable the tested-main deployment workflow.
 
 ## Application and data
 
