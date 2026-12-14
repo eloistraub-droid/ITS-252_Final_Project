@@ -34,6 +34,15 @@ async function body(request: Request) {
   catch { throw new RequestError(400, 'Invalid JSON.'); }
 }
 
+function requestTimeZone(request: Request) {
+  const timeZone = request.headers.get('x-kanban-time-zone') || 'UTC';
+  if (timeZone.length <= 64) {
+    try { return new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions().timeZone; }
+    catch { /* Clients without a valid time zone use UTC. */ }
+  }
+  return 'UTC';
+}
+
 async function handle(request: Request, context: { params: Promise<{ path: string[] }> }) {
   try {
     const write = request.method === 'POST';
@@ -61,7 +70,7 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
         return json(await respondToInvitation(keyId, userId, input.accept));
       }
       return write
-        ? json(await changeBoard(keyId, userId, command.parse(await body(request))))
+        ? json(await changeBoard(keyId, userId, command.parse(await body(request)), requestTimeZone(request)))
         : json(await readBoard(keyId, userId));
     }
     return json({ message: 'Not found.' }, 404);

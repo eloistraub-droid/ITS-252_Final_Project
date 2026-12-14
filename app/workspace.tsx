@@ -6,7 +6,7 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { categories, type Board, type BoardSummary, type Column, type Invitation, type Member, type Task } from '@/lib/model';
+import { calendarDate, categories, type Board, type BoardSummary, type Column, type Invitation, type Member, type Task } from '@/lib/model';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -14,7 +14,9 @@ class ApiError extends Error {
 
 async function api<T>(path: string, payload?: Record<string, unknown>): Promise<T> {
   const response = await fetch('/api/' + path, payload === undefined ? { cache: 'no-store' } : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Kanban-Time-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }, body: JSON.stringify(payload),
   });
   const result = await response.json();
   if (!response.ok) throw new ApiError(response.status, result?.message ?? 'Something went wrong.');
@@ -89,20 +91,25 @@ function Preview() {
   </div>;
 }
 
-function TaskDetails({ task, members }: { task: Task; members: Member[] }) {
+function TaskDetails({ task, members, overdue = false }: { task: Task; members: Member[]; overdue?: boolean }) {
   return <>
     <span className="category">{task.category}</span>
     <strong className="task-title">{task.title}</strong>
     {task.description && <p className="task-description">{task.description}</p>}
     <div className="task-meta"><span>{members.find(({ id }) => id === task.assigneeId)?.name ?? 'Unassigned'}</span>
-      <span>{task.dueDate ? <time dateTime={task.dueDate}>Due {task.dueDate}</time> : 'No due date'}</span></div>
+      <span>{task.dueDate ? <time className={overdue ? 'overdue-date' : undefined} dateTime={task.dueDate}>
+        {overdue ? 'Overdue · ' : 'Due '}{task.dueDate}
+      </time> : 'No due date'}</span></div>
   </>;
 }
 
-function Card({ task, column, members, open }: { task: Task; column: Column; members: Member[]; open: (panel: Panel) => void }) {
+function Card({ task, column, members, today, open }: {
+  task: Task; column: Column; members: Member[]; today: string; open: (panel: Panel) => void;
+}) {
+  const overdue = column.color !== 'green' && Boolean(task.dueDate && task.dueDate < today);
   const sortable = useSortable({ id: task.id, data: { columnId: column.id } });
   const actions = (x: number, y: number) => open({ type: 'actions', task, column, anchor: { x, y } });
-  return <li ref={sortable.setNodeRef} className="task-card" aria-label={`${task.title}, ${column.name}`}
+  return <li ref={sortable.setNodeRef} className={overdue ? 'task-card overdue' : 'task-card'} aria-label={`${task.title}, ${column.name}`}
     style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition, opacity: sortable.isDragging ? 0.4 : 1 }}
     onContextMenu={(event) => { event.preventDefault(); actions(event.clientX, event.clientY); }}>
     <div className="card-tools">
@@ -112,11 +119,11 @@ function Card({ task, column, members, open }: { task: Task; column: Column; mem
         actions(rect.left, rect.bottom + 4);
       }}>⋯</button>
     </div>
-    <TaskDetails task={task} members={members} />
+    <TaskDetails task={task} members={members} overdue={overdue} />
   </li>;
 }
 
-function Lane({ column, board, open }: { column: Column; board: Board; open: (panel: Panel) => void }) {
+function Lane({ column, board, today, open }: { column: Column; board: Board; today: string; open: (panel: Panel) => void }) {
   const lane = useDroppable({ id: column.id, data: { columnId: column.id } });
   return <section ref={lane.setNodeRef} className={`lane ${column.color}${lane.isOver ? ' over' : ''}`}
     aria-labelledby={`lane-${column.id}`} onContextMenu={(event) => {
@@ -134,13 +141,14 @@ function Lane({ column, board, open }: { column: Column; board: Board; open: (pa
         }}>⋯</button>}
     </div>
     <SortableContext items={column.tasks.map(({ id }) => id)} strategy={verticalListSortingStrategy}>
-      <ul>{column.tasks.map((task) => <Card key={task.id} {...{ task, column, members: board.members, open }} />)}</ul>
+      <ul>{column.tasks.map((task) => <Card key={task.id} {...{ task, column, members: board.members, today, open }} />)}</ul>
     </SortableContext>
     {column.tasks.length === 0 && <p className="lane-empty">No tasks yet</p>}
   </section>;
 }
 
 export function Workspace() {
+  const [today, setToday] = useState(() => calendarDate());
   const [viewer, setViewer] = useState<Viewer | null>();
   const [screen, setScreen] = useState<'home' | 'signin' | 'signup'>('home');
   const [dashboard, setDashboard] = useState(emptyDashboard);
@@ -188,6 +196,7 @@ export function Workspace() {
   useEffect(() => {
     if (!viewer) return;
     const refresh = async () => {
+      setToday(calendarDate());
       if (active.current) return;
       const requestGeneration = generation.current;
       const boardId = selected.current;
@@ -285,9 +294,13 @@ export function Workspace() {
       } else if (panel.type === 'column') {
         await change({ action: panel.column ? 'renameColumn' : 'addColumn', columnId: panel.column?.id, name: data.name });
       } else if (panel.type === 'task') {
+        const dueDate = typeof data.dueDate === 'string' && data.dueDate ? data.dueDate : null;
+        if (dueDate && dueDate !== panel.task?.dueDate && dueDate < calendarDate()) {
+          throw new Error('Choose a due date of today or later.');
+        }
         await change({
           action: panel.task ? 'editTask' : 'addTask', taskId: panel.task?.id, columnId: panel.column?.id,
-          ...data, assigneeId: data.assigneeId || null, dueDate: data.dueDate || null,
+          ...data, assigneeId: data.assigneeId || null, dueDate,
         });
       } else if (panel.type === 'move') {
         await change({ action: 'moveTask', taskId: panel.task?.id, columnId: moveColumn, position: movePosition });
@@ -411,7 +424,7 @@ export function Workspace() {
               } }}
               onDragStart={({ active: item }) => setDragging(board.columns.flatMap(({ tasks }) => tasks).find(({ id }) => id === item.id) ?? null)}
               onDragEnd={endDrag} onDragCancel={() => setDragging(null)}>
-              <div className="board-grid">{board.columns.map((column) => <Lane key={column.id} {...{ column, board, open }} />)}</div>
+              <div className="board-grid">{board.columns.map((column) => <Lane key={column.id} {...{ column, board, today, open }} />)}</div>
               <DragOverlay dropAnimation={null}>{dragging && <div className="task-card drag-preview" aria-hidden="true">
                 <TaskDetails task={dragging} members={board.members} />
               </div>}</DragOverlay>
@@ -474,7 +487,8 @@ export function Workspace() {
           <label>Category<select name="category" defaultValue={panel.task?.category}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
           <label>Assignee<select name="assigneeId" defaultValue={panel.task?.assigneeId ?? ''}>
             <option value="">Unassigned</option>{board?.members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
-          <label>Due date<input name="dueDate" type="date" defaultValue={panel.task?.dueDate ?? ''} /></label>
+          <label>Due date<input name="dueDate" type="date" defaultValue={panel.task?.dueDate ?? ''}
+            min={panel.task?.dueDate && panel.task.dueDate < today ? undefined : today} /></label>
           <p className="field-note">Status: {panel.column?.name}</p>
         </>}
         {panel.type === 'move' && <>

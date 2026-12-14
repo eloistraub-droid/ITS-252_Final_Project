@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { database, transaction } from './db';
-import { categories, defaultColumns, reorder, type Board, type BoardSummary, type Column, type Member, type Task } from './model';
+import { calendarDate, categories, defaultColumns, reorder, type Board, type BoardSummary, type Column, type Member, type Task } from './model';
 
 export class RequestError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -103,9 +103,10 @@ async function requireColumn(client: PoolClient, boardId: string, columnId: stri
 }
 
 async function requireTask(client: PoolClient, boardId: string, taskId: string) {
-  const { rows: [task] } = await client.query('SELECT column_id FROM tasks WHERE board_id=$1 AND id=$2', [boardId, taskId]);
+  const { rows: [task] } = await client.query<{ columnId: string; dueDate: string | null }>(
+    'SELECT column_id AS "columnId", due_date::text AS "dueDate" FROM tasks WHERE board_id=$1 AND id=$2', [boardId, taskId]);
   if (!task) throw new RequestError(404, 'Task not found.');
-  return task.column_id as string;
+  return task;
 }
 
 async function writePositions(client: PoolClient, columnId: string, taskIds: string[]) {
@@ -121,7 +122,7 @@ async function taskIds(client: PoolClient, columnId: string) {
 const membersAllowed = new Set(['addTask', 'editTask', 'deleteTask', 'moveTask']);
 const digest = (code: string) => createHash('sha256').update(code).digest('hex');
 
-export function changeBoard(boardId: string, userId: string, input: z.infer<typeof command>) {
+export function changeBoard(boardId: string, userId: string, input: z.infer<typeof command>, timeZone: string) {
   return transaction(async (client) => {
     const current = await lockBoard(client, boardId);
     const { rows: [member] } = await client.query('SELECT role FROM board_members WHERE board_id=$1 AND user_id=$2', [boardId, userId]);
@@ -166,6 +167,10 @@ export function changeBoard(boardId: string, userId: string, input: z.infer<type
       }
       case 'addTask':
       case 'editTask': {
+        const previous = input.action === 'editTask' ? await requireTask(client, boardId, input.taskId) : null;
+        if (input.dueDate && input.dueDate !== previous?.dueDate && input.dueDate < calendarDate(new Date(), timeZone)) {
+          throw new RequestError(400, 'Choose a due date of today or later.');
+        }
         if (input.assigneeId) {
           const assignee = await client.query('SELECT 1 FROM board_members WHERE board_id=$1 AND user_id=$2', [boardId, input.assigneeId]);
           if (!assignee.rowCount) throw new RequestError(400, 'Choose a member of this board.');
@@ -177,20 +182,19 @@ export function changeBoard(boardId: string, userId: string, input: z.infer<type
             SELECT $1,$2,$3,$4,$5,$6,$7,coalesce(max(position)+1,0) FROM tasks WHERE column_id=$2`,
           [boardId, input.columnId, ...fields]);
         } else {
-          await requireTask(client, boardId, input.taskId);
           await client.query('UPDATE tasks SET title=$2,description=$3,category=$4,assignee_id=$5,due_date=$6 WHERE id=$1',
             [input.taskId, ...fields]);
         }
         break;
       }
       case 'deleteTask': {
-        const column = await requireTask(client, boardId, input.taskId);
+        const { columnId } = await requireTask(client, boardId, input.taskId);
         await client.query('DELETE FROM tasks WHERE id=$1', [input.taskId]);
-        await writePositions(client, column, await taskIds(client, column));
+        await writePositions(client, columnId, await taskIds(client, columnId));
         break;
       }
       case 'moveTask': {
-        const source = await requireTask(client, boardId, input.taskId);
+        const { columnId: source } = await requireTask(client, boardId, input.taskId);
         await requireColumn(client, boardId, input.columnId);
         await writePositions(client, input.columnId, reorder(await taskIds(client, input.columnId), input.taskId, input.position));
         if (source !== input.columnId) await writePositions(client, source, await taskIds(client, source));

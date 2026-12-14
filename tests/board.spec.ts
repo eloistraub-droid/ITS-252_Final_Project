@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { test, expect, type APIRequestContext, type Browser } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import type { Board, Dashboard } from './types';
+import { calendarDate } from '../lib/model';
 
 const password = 'Student Kanban test password';
+const futureDueDate = calendarDate(new Date(Date.now() + 604800000), 'UTC');
 const origin = process.env.BETTER_AUTH_URL ?? 'http://localhost:3000';
 
 async function account(browser: Browser, name: string) {
@@ -67,7 +69,7 @@ test('auth validation, board CRUD, ordering, invitations and member permissions'
     action: 'renameBoard', name: 'Forbidden', revision: board.revision,
   } })).status()).toBe(403);
 
-  const fields = { description: 'Practice problems', category: 'Homework', assigneeId: emailGuest.user.id, dueDate: '2027-01-15' };
+  const fields = { description: 'Practice problems', category: 'Homework', assigneeId: emailGuest.user.id, dueDate: futureDueDate };
   await change(codeApi, id, { action: 'addTask', columnId: todo.id, title: 'Task A', ...fields, revision: board.revision });
   board = await snapshot(ownerApi, id);
   const a = board.columns[0].tasks[0].id;
@@ -170,7 +172,7 @@ test('the owner can delete a custom column and its tasks move to the first colum
   for (const [title, columnId] of [['Already there', first.id], ['First task', waiting.id], ['Second task', waiting.id]]) {
     await change(ownerApi, id, {
       action: 'addTask', columnId, title, category: 'Project', description: 'Keep these details',
-      dueDate: '2027-02-15', assigneeId: teammate.user.id, revision: board.revision,
+      dueDate: futureDueDate, assigneeId: teammate.user.id, revision: board.revision,
     });
     board = await snapshot(ownerApi, id);
   }
@@ -198,11 +200,53 @@ test('the owner can delete a custom column and its tasks move to the first colum
   board = await snapshot(teammate.context.request, id);
   expect(board.columns[0].tasks.map(({ title }) => title)).toEqual(['Already there', 'First task', 'Second task']);
   expect(board.columns[0].tasks[2]).toMatchObject({
-    description: 'Keep these details', dueDate: '2027-02-15', assigneeId: teammate.user.id, columnId: first.id,
+    description: 'Keep these details', dueDate: futureDueDate, assigneeId: teammate.user.id, columnId: first.id,
   });
   await change(ownerApi, id, { action: 'deleteColumn', columnId: empty.id, revision: board.revision });
   expect((await snapshot(ownerApi, id)).columns.map(({ name }) => name)).toEqual(['Next up', 'In Progress', 'Complete']);
 
   await owner.context.close();
   await teammate.context.close();
+});
+
+test('past due dates are rejected and unfinished tasks become overdue after their due day', async ({ browser }) => {
+  const { context } = await account(browser, 'Deadline tester');
+  const request = context.request;
+  const { id } = await (await request.post('/api/boards', { data: { name: 'Deadlines' } })).json();
+  let board = await snapshot(request, id);
+  const [todo, , complete] = board.columns;
+  const today = calendarDate(new Date(), 'UTC');
+  const yesterday = calendarDate(new Date(Date.now() - 86400000), 'UTC');
+  const fields = { category: 'Homework', title: 'Read chapter', description: '', assigneeId: null };
+  const endpoint = '/api/boards/' + id;
+  const past = await request.post(endpoint, {
+    data: { action: 'addTask', columnId: todo.id, ...fields, dueDate: yesterday, revision: board.revision },
+  });
+  expect(past.status()).toBe(400);
+  expect(await past.json()).toMatchObject({ message: 'Choose a due date of today or later.' });
+  await change(request, id, { action: 'addTask', columnId: todo.id, ...fields, dueDate: today, revision: board.revision });
+  board = await snapshot(request, id);
+  const taskId = board.columns[0].tasks[0].id;
+  expect((await request.post(endpoint, {
+    data: { action: 'editTask', taskId, ...fields, dueDate: yesterday, revision: board.revision },
+  })).status()).toBe(400);
+  const page = await context.newPage();
+  await page.clock.setFixedTime(new Date(Date.now() + 172800000));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Deadlines Private' }).click();
+  const card = page.getByRole('listitem', { name: 'Read chapter, To Do' });
+  await expect(card).toHaveClass(/overdue/);
+  await expect(card.getByText('Overdue · ' + today)).toBeVisible();
+  await page.getByRole('button', { name: 'Add task to To Do' }).click();
+  const dueInput = page.getByLabel('Due date', { exact: true });
+  expect((await dueInput.getAttribute('min'))! > today).toBe(true);
+  await dueInput.fill(today);
+  expect(await dueInput.evaluate((element: HTMLInputElement) => element.validity.rangeUnderflow)).toBe(true);
+  await page.keyboard.press('Escape');
+
+  await change(request, id, { action: 'moveTask', taskId, columnId: complete.id, position: 0, revision: board.revision });
+  await page.reload();
+  await page.getByRole('button', { name: 'Deadlines Private' }).click();
+  await expect(page.getByRole('listitem', { name: 'Read chapter, Complete' })).not.toHaveClass(/overdue/);
+  await context.close();
 });
