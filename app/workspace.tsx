@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  DndContext, DragOverlay, PointerSensor, pointerWithin, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent,
+  DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent,
 } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -110,11 +110,12 @@ function Card({ task, column, members, today, open }: {
   const sortable = useSortable({ id: task.id, data: { columnId: column.id } });
   const actions = (x: number, y: number) => open({ type: 'actions', task, column, anchor: { x, y } });
   return <li ref={sortable.setNodeRef} className={overdue ? 'task-card overdue' : 'task-card'} aria-label={`${task.title}, ${column.name}`}
+    {...sortable.listeners}
     style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition, opacity: sortable.isDragging ? 0.4 : 1 }}
     onContextMenu={(event) => { event.preventDefault(); actions(event.clientX, event.clientY); }}>
     <div className="card-tools">
-      <span className="grip" ref={sortable.setActivatorNodeRef} title="Drag to move task" {...sortable.listeners} aria-hidden="true">⠿</span>
-      <button type="button" className="icon-button" aria-label={`Actions for ${task.title}`} aria-haspopup="dialog" onClick={(event) => {
+      <button type="button" className="icon-button" aria-label={`Actions for ${task.title}`} aria-haspopup="dialog"
+        onMouseDown={(event) => event.stopPropagation()} onTouchStart={(event) => event.stopPropagation()} onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect();
         actions(rect.left, rect.bottom + 4);
       }}>⋯</button>
@@ -165,7 +166,10 @@ export function Workspace() {
   const selected = useRef<string | null>(null);
   const active = useRef(false);
   const generation = useRef(0);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
+  );
 
   useEffect(() => {
     api<{ user: Viewer } | null>('auth/get-session').then((session) => {

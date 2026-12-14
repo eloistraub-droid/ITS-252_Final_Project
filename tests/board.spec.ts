@@ -114,8 +114,10 @@ test('task movement, saved status, accessibility, and responsive layout', async 
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   const card = page.getByRole('listitem', { name: 'Design review, To Do' });
   await expect(card).toBeVisible();
-  const grip = card.locator('.grip');
-  const from = (await grip.boundingBox())!;
+  await card.getByRole('button', { name: 'Actions for Design review' }).click();
+  await expect(page.getByRole('dialog', { name: 'Task actions' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const from = (await card.getByText('Design review', { exact: true }).boundingBox())!;
   const to = (await page.getByRole('region', { name: 'In Progress' }).boundingBox())!;
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
@@ -245,9 +247,9 @@ test('past due dates are rejected and unfinished tasks become overdue after thei
   expect(await dueInput.evaluate((element: HTMLInputElement) => element.validity.rangeUnderflow)).toBe(true);
   await page.keyboard.press('Escape');
 
-  const grip = (await card.locator('.grip').boundingBox())!;
+  const cardBox = (await card.boundingBox())!;
   const completedLane = (await page.getByRole('region', { name: 'Complete' }).boundingBox())!;
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.move(cardBox.x + cardBox.width - 14, cardBox.y + cardBox.height - 10);
   await page.mouse.down();
   await page.mouse.move(completedLane.x + completedLane.width / 2, completedLane.y + 110, { steps: 16 });
   await page.mouse.up();
