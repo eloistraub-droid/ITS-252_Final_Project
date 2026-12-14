@@ -18,3 +18,10 @@ export function reorder(ids: string[], id: string, position: number) {
   next.splice(Math.max(0, Math.min(position, next.length)), 0, id);
   return next;
 }
+
+export function calendarDate(date = new Date(), timeZone?: string) {
+  const options = { year: 'numeric', month: '2-digit', day: '2-digit' } as const;
+  const parts = new Intl.DateTimeFormat('en', { ...options, timeZone }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}

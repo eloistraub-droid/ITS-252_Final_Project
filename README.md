@@ -8,7 +8,7 @@ ITS 252 final project for organizing homework, projects, exam preparation, and o
 
 - Email and password accounts, optional school and display names, and password visibility controls.
 - Private and shared boards with To Do, In Progress, and Complete columns. Board owners can add, rename, and delete custom columns using the column menu. Tasks from a deleted column move to the bottom of the first column in their current order.
-- Task descriptions, categories, assignees, due dates, and status colors.
+- Task descriptions, categories, assignees, due dates, and neon status colors. Unfinished tasks show an Overdue label after their due date. New or changed deadlines must be today or later.
 - Drag-and-drop with a pointer or trackpad. Use a card's Actions button to edit, delete, or move it by keyboard or touch. Right-click cards or columns for contextual actions.
 - Share a joining code or enter a registered student's email to send an invitation to their in-app inbox. Codes and pending invitations expire after seven days.
 - Changes save automatically. Shared boards refresh periodically, and the app reports when another edit must be reviewed before retrying.
