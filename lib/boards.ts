@@ -39,6 +39,8 @@ export const createBoardInput = z.object({ name });
 export const joinInput = z.object({ code: z.string().trim().max(32) });
 export const invitationResponse = z.object({ accept: z.boolean() });
 
+const expired = "completed_at <= now() - interval '7 days'";
+
 const summaryColumns = `b.id, b.name, m.role,
   EXISTS (SELECT 1 FROM board_members others WHERE others.board_id=b.id AND others.role='member') AS shared`;
 
@@ -76,7 +78,7 @@ export function readBoard(boardId: string, userId: string): Promise<Board> {
       'SELECT id,name,color,position >= $2 AS "isCustom" FROM board_columns WHERE board_id=$1 ORDER BY position',
       [boardId, defaultColumns.length]);
     const tasks = await client.query<Task>(`SELECT id,column_id AS "columnId",title,description,category,
-      assignee_id AS "assigneeId",due_date::text AS "dueDate" FROM tasks WHERE board_id=$1 ORDER BY position`, [boardId]);
+      assignee_id AS "assigneeId",due_date::text AS "dueDate" FROM tasks WHERE board_id=$1 AND (${expired}) IS NOT TRUE ORDER BY position`, [boardId]);
     const members = await client.query<Member>(`SELECT u.id,u.name FROM "user" u
       JOIN board_members m ON m.user_id=u.id WHERE m.board_id=$1 ORDER BY lower(u.name),u.id`, [boardId]);
     return { ...board, members: members.rows, columns: columns.rows.map((column) => ({
@@ -104,7 +106,7 @@ async function requireColumn(client: PoolClient, boardId: string, columnId: stri
 
 async function requireTask(client: PoolClient, boardId: string, taskId: string) {
   const { rows: [task] } = await client.query<{ columnId: string; dueDate: string | null }>(
-    'SELECT column_id AS "columnId", due_date::text AS "dueDate" FROM tasks WHERE board_id=$1 AND id=$2', [boardId, taskId]);
+    `SELECT column_id AS "columnId", due_date::text AS "dueDate" FROM tasks WHERE board_id=$1 AND id=$2 AND (${expired}) IS NOT TRUE`, [boardId, taskId]);
   if (!task) throw new RequestError(404, 'Task not found.');
   return task;
 }
@@ -196,7 +198,11 @@ export function changeBoard(boardId: string, userId: string, input: z.infer<type
       case 'moveTask': {
         const { columnId: source } = await requireTask(client, boardId, input.taskId);
         await requireColumn(client, boardId, input.columnId);
-        await writePositions(client, input.columnId, reorder(await taskIds(client, input.columnId), input.taskId, input.position));
+        const { rows } = await client.query<{ id: string; archived: boolean }>(
+          `SELECT id, (${expired}) IS TRUE AS archived FROM tasks WHERE column_id=$1 ORDER BY position`, [input.columnId]);
+        const visible = rows.filter(({ archived }) => !archived).map(({ id }) => id);
+        const archived = rows.filter((task) => task.archived).map(({ id }) => id);
+        await writePositions(client, input.columnId, [...reorder(visible, input.taskId, input.position), ...archived]);
         if (source !== input.columnId) await writePositions(client, source, await taskIds(client, source));
         break;
       }

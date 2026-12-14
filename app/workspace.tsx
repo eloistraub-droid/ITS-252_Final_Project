@@ -140,6 +140,7 @@ function Lane({ column, board, today, open }: { column: Column; board: Board; to
           open({ type: 'columnActions', column, anchor: { x: rect.left, y: rect.bottom + 4 } });
         }}>⋯</button>}
     </div>
+    {column.color === 'green' && <p className="lane-note">Completed tasks disappear from the board after 7 days.</p>}
     <SortableContext items={column.tasks.map(({ id }) => id)} strategy={verticalListSortingStrategy}>
       <ul>{column.tasks.map((task) => <Card key={task.id} {...{ task, column, members: board.members, today, open }} />)}</ul>
     </SortableContext>
@@ -257,12 +258,20 @@ export function Workspace() {
 
   async function change(payload: Record<string, unknown>, close = true) {
     if (!board) return;
+    const completedColumn = board.columns.find(({ color }) => color === 'green');
+    const completed = completedColumn && payload.columnId === completedColumn.id &&
+      (payload.action === 'addTask' || (payload.action === 'moveTask' &&
+        !completedColumn.tasks.some(({ id }) => id === payload.taskId)));
     const result = await api<{ code?: string }>('boards/' + board.id, { revision: board.revision, ...payload });
     if (payload.action === 'deleteBoard') await select(null);
     else if (payload.action !== 'invite' && !result.code) await refreshBoard(board.id);
     await refreshDashboard();
     if (close) setPanel(null);
     if (result.code) setCode(result.code);
+    if (completed) {
+      setNotice('Task completed. It will disappear from the board in 7 days.');
+      return;
+    }
     setNotice(payload.action === 'invite' ? 'An invitation will appear if the email matches a registered account.' :
       payload.action === 'revokeCode' ? 'Joining code revoked.' : payload.action === 'moveTask' ? 'Task moved.' : 'Saved.');
   }

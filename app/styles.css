@@ -103,6 +103,7 @@ textarea { resize: vertical; }
 .lane h3 i { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--tone); box-shadow: 0 0 9px var(--tone); }
 .lane h3 span { font-size: .78rem; color: var(--subtle); }
 .lane ul, .member-list { display: grid; gap: 9px; padding: 0; margin: 0; list-style: none; }
+.lane-note { margin: 0 3px 10px; color: var(--subtle); font-size: .8rem; }
 .lane-empty { padding: 13px 4px; color: var(--subtle); font-size: .86rem; }
 .task-card { background: var(--card, var(--raised)); border: 1px solid var(--line); border-left: 3px solid var(--tone, var(--glow)); border-radius: 8px; padding: 10px; min-width: 0; overflow-wrap: anywhere; }
 .task-card.overdue { border-left-color: var(--danger); box-shadow: inset 0 0 0 1px #ff9ab24d; }
