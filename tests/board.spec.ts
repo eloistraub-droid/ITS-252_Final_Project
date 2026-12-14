@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect, type APIRequestContext, type Browser } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { Pool } from 'pg';
 import type { Board, Dashboard } from './types';
 import { calendarDate } from '../lib/model';
 
@@ -244,9 +245,25 @@ test('past due dates are rejected and unfinished tasks become overdue after thei
   expect(await dueInput.evaluate((element: HTMLInputElement) => element.validity.rangeUnderflow)).toBe(true);
   await page.keyboard.press('Escape');
 
-  await change(request, id, { action: 'moveTask', taskId, columnId: complete.id, position: 0, revision: board.revision });
+  const grip = (await card.locator('.grip').boundingBox())!;
+  const completedLane = (await page.getByRole('region', { name: 'Complete' }).boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(completedLane.x + completedLane.width / 2, completedLane.y + 110, { steps: 16 });
+  await page.mouse.up();
+  await expect(page.getByText('Task completed. It will disappear from the board in 7 days.')).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: 'Deadlines Private' }).click();
   await expect(page.getByRole('listitem', { name: 'Read chapter, Complete' })).not.toHaveClass(/overdue/);
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  try {
+    const { rows: [saved] } = await pool.query('SELECT completed_at FROM tasks WHERE id=$1', [taskId]);
+    expect(saved.completed_at).toBeTruthy();
+    await pool.query("UPDATE tasks SET completed_at=now()-interval '7 days' WHERE id=$1", [taskId]);
+    expect((await snapshot(request, id)).columns.find(({ id }) => id === complete.id)?.tasks).toEqual([]);
+    expect((await pool.query('SELECT 1 FROM tasks WHERE id=$1', [taskId])).rowCount).toBe(1);
+  } finally {
+    await pool.end();
+  }
   await context.close();
 });
